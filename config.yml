@@ -1,13 +1,13 @@
 # Seconds the core may be out of the owner's inventory before the curse hits
-grace-seconds: 3
+grace-seconds: 5
 
 # When a hardcore player dies, lightning strikes their death spot and they are kicked.
 # false = harmless visual lightning, true = real lightning (can set fires, burns items)
-hardcore-lightning-real: true
+hardcore-lightning-real: false
 # Delay between the death and the lightning, in ticks (10 ticks = 0.5 seconds)
 hardcore-lightning-delay-ticks: 10
 # Delay before the kick, in ticks (20 ticks = 1 second)
-hardcore-kick-delay-ticks: 5
+hardcore-kick-delay-ticks: 20
 # Hardcore players are only kicked, never banned: they can rejoin right away (still hardcore).
 # Black, jolting hearts for hardcore players (hidden Wither + Regeneration, their damage/healing is cancelled)
 hardcore-black-hearts: true
@@ -65,6 +65,8 @@ colors:
   cursed: red
   hardcore: black
   afterlife: gray
+  special: yellow     # /status special, or holding any special item
+  purple: dark_purple # /status purple (also gets purple particles)
 
 # Random curse settings (potion effects that last until the core returns)
 curse:
@@ -77,6 +79,7 @@ curse:
     - nausea
     - hunger
     - darkness
+    - unluck
   # A cursed player gets exactly ONE effect. Blindness is this many percentage points
   # less likely than an equal share (with 8 effects: 12.5% -> 7.5%). 0 = no penalty.
   blindness-penalty: 5
@@ -120,14 +123,17 @@ blacklist:
   - TEST_INSTANCE_BLOCK
 
 # ---------------- Afterlife ----------------
-# A hardcore player who dies is kicked (hardcore-kick-delay-ticks) and is in the afterlife when they rejoin:
-# white hearts, white name, adventure mode, can't hit anything.
-# Set a player's status by hand with /status afterlife <players>.
+# Afterlife is given with /status afterlife <players>: gray name, adventure mode, can't hit anything.
+# (/status normal, a revive or /core clear takes it away again.)
 afterlife:
-  enabled: true            # false = old behaviour (hardcore death = kick, stay hardcore)
-  adventure-mode: true     # put afterlife players in adventure mode
-  invulnerable: true       # afterlife players take no damage (void and /kill still work)
-  # White hearts need the small resource pack (AfterlifeHearts.zip). Put a direct download link here
+  from-hardcore-death: false  # true = a hardcore death puts the player in afterlife (they're still kicked first)
+  adventure-mode: true        # put afterlife players in adventure mode
+  invulnerable: true          # afterlife players take no damage (void and /kill still work)
+  # White hearts need the resource pack (AfterlifeHearts.zip). Put a direct download link here
   # and the plugin sends it to everyone who joins. sha1 is optional but recommended.
   resource-pack-url: "https://raw.githubusercontent.com/i4mGLitCH-ops/Bwbw/main/AfterlifeHearts%20(1).zip"
   resource-pack-sha1: "998ece31d7cd12cb9106855b5e93ef0df63e6633"
+
+# ---------------- Revive Totem ----------------
+# How many blocks in front of the player who uses it the beacon pyramid is built (centre of the pyramid).
+beacon-distance: 5

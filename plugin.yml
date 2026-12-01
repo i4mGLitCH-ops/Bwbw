@@ -10,7 +10,7 @@ commands:
     permission: core.admin
   status:
     description: Set a player status (normal, cursed, hrdcr or afterlife)
-    usage: /status <normal|cursed|hrdcr|afterlife> <players>
+    usage: /status <normal|cursed|hrdcr|afterlife|special|purple> <players>
     permission: core.admin
   special:
     description: Give special items

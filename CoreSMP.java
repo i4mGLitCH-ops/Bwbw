@@ -9,6 +9,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Location;
 import org.bukkit.OfflinePlayer;
+import org.bukkit.Color;
 import org.bukkit.Particle;
 import org.bukkit.SoundCategory;
 import org.bukkit.Tag;
@@ -57,6 +58,7 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemFlag;
@@ -92,7 +94,7 @@ import java.util.UUID;
  */
 public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
-    private enum State { NORMAL, CURSED, HARDCORE, AFTERLIFE }
+    private enum State { NORMAL, CURSED, HARDCORE, AFTERLIFE, SPECIAL, PURPLE }
 
     private static final class Data {
         UUID coreId;
@@ -121,8 +123,9 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
     private NamespacedKey keyTargetName;
     private File dataFile;
 
-    private Team teamNormal, teamCursed, teamHard, teamAfter;
-    private NamedTextColor cNormal, cCursed, cHard, cAfter;
+    private Team teamNormal, teamCursed, teamHard, teamAfter, teamSpecial, teamPurple;
+    private NamedTextColor cNormal, cCursed, cHard, cAfter, cSpecial, cPurple;
+    private final Set<UUID> holdingSpecial = new HashSet<>();
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -269,8 +272,12 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
         teamNormal = team(sb, "core_normal", cNormal);
         teamCursed = team(sb, "core_cursed", cCursed);
         teamHard = team(sb, "core_hardcore", cHard);
-        cAfter = colorOf("afterlife", NamedTextColor.WHITE);
+        cAfter = colorOf("afterlife", NamedTextColor.GRAY);
         teamAfter = team(sb, "core_afterlife", cAfter);
+        cSpecial = colorOf("special", NamedTextColor.YELLOW);
+        teamSpecial = team(sb, "core_special", cSpecial);
+        cPurple = colorOf("purple", NamedTextColor.DARK_PURPLE);
+        teamPurple = team(sb, "core_purple", cPurple);
     }
 
     private Team team(Scoreboard sb, String name, NamedTextColor c) {
@@ -353,21 +360,37 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
     private void refreshTag(Player p) {
         Data data0 = data.get(p.getUniqueId());
-        if (data0 == null && !getConfig().getBoolean("color-untouched-players", false)) {
+        boolean yellowItem = holdingSpecial.contains(p.getUniqueId());
+        if (data0 == null && !yellowItem && !getConfig().getBoolean("color-untouched-players", false)) {
             // never touched by the plugin, or cleared: completely default name
             teamNormal.removeEntry(p.getName());
             teamCursed.removeEntry(p.getName());
             teamHard.removeEntry(p.getName());
             teamAfter.removeEntry(p.getName());
+            teamSpecial.removeEntry(p.getName());
+            teamPurple.removeEntry(p.getName());
             p.displayName(Component.text(p.getName()));
             p.playerListName(null);
             removeHardcoreLook(p);
             return;
         }
         State st = stateOf(p.getUniqueId());
+        // leave every team first, so a player is only ever in one
+        teamNormal.removeEntry(p.getName());
+        teamCursed.removeEntry(p.getName());
+        teamHard.removeEntry(p.getName());
+        teamAfter.removeEntry(p.getName());
+        teamSpecial.removeEntry(p.getName());
+        teamPurple.removeEntry(p.getName());
         Team t;
         NamedTextColor col;
-        if (st == State.CURSED) {
+        if (st == State.SPECIAL || (yellowItem && (st == State.NORMAL || st == State.CURSED))) {
+            t = teamSpecial;
+            col = cSpecial;
+        } else if (st == State.PURPLE) {
+            t = teamPurple;
+            col = cPurple;
+        } else if (st == State.CURSED) {
             t = teamCursed;
             col = cCursed;
         } else if (st == State.HARDCORE) {
@@ -586,7 +609,8 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
     private void coreDestroyed(UUID owner, String why) {
         Data d = data.get(owner);
-        if (d == null || d.state == State.HARDCORE || d.state == State.AFTERLIFE) return;
+        if (d == null || d.state == State.HARDCORE || d.state == State.AFTERLIFE
+                || d.state == State.SPECIAL || d.state == State.PURPLE) return;
         Player p = Bukkit.getPlayer(owner);
         if (p != null) removeCurse(p, d);
         d.state = State.HARDCORE;
@@ -620,13 +644,33 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
     // ------------------------------------------------------------------ main check loop
 
+    private boolean hasSpecialItem(Player p) {
+        for (ItemStack it : p.getInventory().getContents()) {
+            if (it != null && specialOf(it) != null) return true;
+        }
+        return false;
+    }
+
     private void tick() {
         long now = System.currentTimeMillis();
         long grace = getConfig().getLong("grace-seconds", 5L) * 1000L;
         for (Player p : Bukkit.getOnlinePlayers()) {
             UUID u = p.getUniqueId();
+            boolean hs = hasSpecialItem(p);
+            if (hs != holdingSpecial.contains(u)) {
+                if (hs) holdingSpecial.add(u);
+                else holdingSpecial.remove(u);
+                refreshTag(p);
+            }
             Data d = data.get(u);
             if (d == null || p.isDead()) continue;
+            if (d.state == State.PURPLE) {
+                Location l = p.getLocation().add(0, 1.0, 0);
+                p.getWorld().spawnParticle(Particle.WITCH, l, 8, 0.45, 0.7, 0.45, 0.02);
+                p.getWorld().spawnParticle(Particle.PORTAL, l, 6, 0.4, 0.7, 0.4, 0.3);
+                continue;
+            }
+            if (d.state == State.SPECIAL) continue;
             if (d.state == State.HARDCORE) {
                 applyHardcoreLook(p);
                 continue;
@@ -682,6 +726,7 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
             leaveAfterlife(p);
             d.state = State.NORMAL;
         }
+        if (d.state == State.SPECIAL || d.state == State.PURPLE) d.state = State.NORMAL;
         missingSince.remove(u);
         save();
         refreshTag(p);
@@ -750,6 +795,8 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
             case "cursed", "curse" -> State.CURSED;
             case "hrdcr", "hardcore" -> State.HARDCORE;
             case "afterlife", "after", "ghost" -> State.AFTERLIFE;
+            case "special", "yellow" -> State.SPECIAL;
+            case "purple" -> State.PURPLE;
             default -> null;
         };
     }
@@ -796,7 +843,12 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
             d.curse = new ArrayList<>();
             d.state = State.AFTERLIFE;
             afterlifeMode(p);
-            p.sendMessage(Component.text("Your status is now AFTERLIFE.", NamedTextColor.WHITE));
+            p.sendMessage(Component.text("Your status is now AFTERLIFE.", NamedTextColor.GRAY));
+        } else if (st == State.SPECIAL || st == State.PURPLE) {
+            removeCores(p);
+            d.coreId = null;
+            d.curse = new ArrayList<>();
+            d.state = st;
         } else {
             removeCores(p);
             d.coreId = null;
@@ -810,12 +862,12 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
     private boolean statusCommand(CommandSender s, String[] a) {
         if (a.length < 2) {
-            msg(s, "Usage: /status <normal|cursed|hrdcr|afterlife> <players>", NamedTextColor.RED);
+            msg(s, "Usage: /status <normal|cursed|hrdcr|afterlife|special|purple> <players>", NamedTextColor.RED);
             return true;
         }
         State st = parseStatus(a[0]);
         if (st == null) {
-            msg(s, "Unknown status '" + a[0] + "'. Use normal, cursed, hrdcr or afterlife.", NamedTextColor.RED);
+            msg(s, "Unknown status '" + a[0] + "'. Use normal, cursed, hrdcr, afterlife, special or purple.", NamedTextColor.RED);
             return true;
         }
         int n = 0;
@@ -858,7 +910,7 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
         msg(s, "/core clear <players>            remove core, curse and hardcore", NamedTextColor.YELLOW);
         msg(s, "/core status [players]           show core info", NamedTextColor.YELLOW);
         msg(s, "/core reload                     reload config", NamedTextColor.YELLOW);
-        msg(s, "/status <normal|cursed|hrdcr|afterlife> <players>   set a custom status", NamedTextColor.YELLOW);
+        msg(s, "/status <normal|cursed|hrdcr|afterlife|special|purple> <players>   set a custom status", NamedTextColor.YELLOW);
         msg(s, "/special give revivetotem <playername> [receiver]   special items", NamedTextColor.YELLOW);
         msg(s, "/special give corebreaker [players]                 the Core Voider rod", NamedTextColor.YELLOW);
         msg(s, "/special give gamblersfallacy [players]             the Gambler's Fallacy mace", NamedTextColor.YELLOW);
@@ -1001,7 +1053,7 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
         List<String> out = new ArrayList<>();
         if (c.getName().equalsIgnoreCase("special")) return specialTab(a);
         if (c.getName().equalsIgnoreCase("status")) {
-            if (a.length == 1) out.addAll(List.of("normal", "cursed", "hrdcr", "afterlife"));
+            if (a.length == 1) out.addAll(List.of("normal", "cursed", "hrdcr", "afterlife", "special", "purple"));
             else if (a.length == 2) out.addAll(selectors());
         } else if (a.length == 1) {
             out.addAll(List.of("set", "reroll", "randomize", "clear", "status", "reload"));
@@ -1045,6 +1097,8 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
     public void onQuit(PlayerQuitEvent e) {
         Player p = e.getPlayer();
         missingSince.remove(p.getUniqueId());
+        holdingSpecial.remove(p.getUniqueId());
+        confined.remove(p.getUniqueId());
         // non-op players are fully reset (same as /core clear) when they log off,
         // but not when the whole server is shutting down/restarting
         if (!p.isOp() && getConfig().getBoolean("clear-on-logoff", true) && !Bukkit.isStopping()) {
@@ -1111,7 +1165,7 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
                     deathSpot.getWorld().strikeLightningEffect(deathSpot);
                 }
             }, boltDelay);
-            if (getConfig().getBoolean("afterlife.enabled", true)) {
+            if (getConfig().getBoolean("afterlife.from-hardcore-death", false)) {
                 // hardcore death -> afterlife (they are still kicked; when they rejoin they are in the afterlife)
                 p.removePotionEffect(PotionEffectType.WITHER);
                 p.removePotionEffect(PotionEffectType.REGENERATION);
@@ -1330,6 +1384,8 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
 
     private final Map<Pos, Ritual> structure = new HashMap<>();
     private final Set<UUID> noFall = new HashSet<>();
+    /** Revived players who are still falling down the beam: they can't leave it until they land. */
+    private final Map<UUID, Ritual> confined = new HashMap<>();
 
     private String specialOf(ItemStack it) {
         if (it == null || it.getType().isAir() || !it.hasItemMeta()) return null;
@@ -1505,8 +1561,9 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
         Location loc = user.getLocation();
         double yaw = Math.toRadians(loc.getYaw());
         Ritual r = new Ritual(target.getUniqueId(), user.getUniqueId(), w);
-        r.cx = (int) Math.floor(loc.getX() - Math.sin(yaw) * 5.0);
-        r.cz = (int) Math.floor(loc.getZ() + Math.cos(yaw) * 5.0);
+        double dist = Math.max(2.0, getConfig().getDouble("beacon-distance", 5.0));
+        r.cx = (int) Math.floor(loc.getX() - Math.sin(yaw) * dist);
+        r.cz = (int) Math.floor(loc.getZ() + Math.cos(yaw) * dist);
         r.baseY = findGround(w, r.cx, r.cz, loc.getBlockY()) + 1;
 
         for (int layer = 1; layer <= 4; layer++) {
@@ -1587,10 +1644,12 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
         Location dest = new Location(r.world, r.cx + 0.5, tpY, r.cz + 0.5,
                 target.getLocation().getYaw(), target.getLocation().getPitch());
         noFall.add(target.getUniqueId());
+        confined.put(target.getUniqueId(), r);
         target.setFallDistance(0f);
         target.teleport(dest);
         target.setVelocity(new Vector(0, 0, 0));
         startWatch(r);
+        startRings(r, b);
     }
 
     /** Waits until the revived player is back on solid ground off the structure, then crumbles it. */
@@ -1609,12 +1668,14 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
                 Player p = Bukkit.getPlayer(r.target);
                 if (p == null || !p.isOnline() || age >= timeout) {
                     noFall.remove(r.target);
+                    confined.remove(r.target);
                     startCrumble(r);
                     cancel();
                     return;
                 }
                 if (age < 10 || !p.isOnGround()) return;
                 noFall.remove(r.target); // landed, fall protection is over
+                confined.remove(r.target); // and they can move again
                 Block under = p.getLocation().clone().subtract(0, 0.2, 0).getBlock();
                 if (structure.get(Pos.of(under)) != r) {
                     startCrumble(r);
@@ -1627,6 +1688,7 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
     private void startCrumble(Ritual r) {
         if (r.crumbling) return;
         r.crumbling = true;
+        confined.remove(r.target);
         List<Pos> list = new ArrayList<>(r.blocks.keySet());
         Collections.shuffle(list, rng);
         int steps = Math.max(1, getConfig().getInt("crumble-seconds", 15) * 5); // one step per 4 ticks
@@ -1666,6 +1728,55 @@ public final class CoreSMP extends JavaPlugin implements Listener, TabExecutor {
             if (expected != null && b.getType() == expected) b.setType(Material.AIR, false);
         }
         structure.clear();
+    }
+
+    /** Rising rings of yellow and blue particles around the beacon for as long as it stands. */
+    private void startRings(Ritual r, Block beacon) {
+        final Pos bp = Pos.of(beacon);
+        final Particle.DustOptions yellow = new Particle.DustOptions(Color.fromRGB(255, 215, 0), 1.4f);
+        final Particle.DustOptions blue = new Particle.DustOptions(Color.fromRGB(40, 120, 255), 1.4f);
+        new BukkitRunnable() {
+            double t = 0;
+
+            @Override
+            public void run() {
+                if (r.crumbling || !r.blocks.containsKey(bp)) {
+                    cancel();
+                    return;
+                }
+                t += 0.3;
+                double cx = r.cx + 0.5;
+                double cz = r.cz + 0.5;
+                for (int ring = 0; ring < 3; ring++) {
+                    double h = 0.6 + ((t * 0.35 + ring * 2.0) % 6.0);
+                    int pts = 14;
+                    for (int i = 0; i < pts; i++) {
+                        double a = t + i * (Math.PI * 2 / pts);
+                        double rad = 1.3;
+                        Location l = new Location(r.world, cx + Math.cos(a) * rad,
+                                bp.y() + h, cz + Math.sin(a) * rad);
+                        r.world.spawnParticle(Particle.DUST, l, 1, 0, 0, 0, 0, (i % 2 == 0) ? yellow : blue);
+                    }
+                }
+            }
+        }.runTaskTimer(this, 0L, 2L);
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onConfinedMove(PlayerMoveEvent e) {
+        if (confined.isEmpty()) return;
+        Ritual r = confined.get(e.getPlayer().getUniqueId());
+        if (r == null) return;
+        Location to = e.getTo();
+        if (to == null) return;
+        double cx = r.cx + 0.5;
+        double cz = r.cz + 0.5;
+        if (Math.abs(to.getX() - cx) > 0.001 || Math.abs(to.getZ() - cz) > 0.001) {
+            Location fixed = to.clone();
+            fixed.setX(cx);
+            fixed.setZ(cz);
+            e.setTo(fixed);
+        }
     }
 
     // ---- protection while the ritual is running
